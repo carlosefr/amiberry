@@ -199,6 +199,7 @@ static std::string cached_sound_filter;
 static std::string cached_stereo_sep;
 static std::string cached_floppy_speed;
 static std::string cached_video_standard;
+static std::string cached_line_mode;
 static int cached_audio_rate_value = 44100;
 static const char* get_option_value(const char* key);
 
@@ -711,6 +712,7 @@ static const struct retro_variable variables[] = {
 	{ "amiberry_stereo_separation", "Stereo Separation; 0|1|2|3|4|5|6|7|8|9|10" },
 	{ "amiberry_floppy_speed", "Floppy Speed; 0|100|200|400|800" },
 	{ "amiberry_video_standard", "Video Standard; auto|pal|ntsc" },
+	{ "amiberry_line_mode", "Line Mode; double|none|auto" },
 	{ "amiberry_statusline", "On-Screen Status Line; disabled|enabled" },
 	{ "amiberry_statusline_size", "On-Screen Status Line Size; 1x|2x|3x|4x" },
 	{ "amiberry_on_screen_keyboard", "On-Screen Keyboard; disabled|enabled" },
@@ -1062,6 +1064,21 @@ static struct retro_core_option_v2_definition option_defs[] = {
 			{ NULL, NULL }
 		},
 		"auto"
+	},
+	{
+		"amiberry_line_mode",
+		"Line Mode",
+		"Line Mode",
+		"Double each line, or output single lines (e.g. for scanline shaders). Auto doubles lines only for interlaced screens. Core restart required.",
+		NULL,
+		"video",
+		{
+			{ "double", "Double" },
+			{ "none", "Single" },
+			{ "auto", "Auto" },
+			{ NULL, NULL }
+		},
+		"double"
 	},
 	{
 		"amiberry_crop_overscan",
@@ -3229,6 +3246,8 @@ static void snapshot_core_options()
 	cached_floppy_speed = floppy_spd ? floppy_spd : "";
 	const char* vid_std = get_option_value("amiberry_video_standard");
 	cached_video_standard = vid_std ? vid_std : "";
+	const char* line_mode = get_option_value("amiberry_line_mode");
+	cached_line_mode = line_mode ? line_mode : "";
 }
 
 static const char* cached_chipset_value()
@@ -4469,7 +4488,7 @@ static void core_entry(void)
 	std::string deferred_rp9_kickstart;
 
 	std::vector<std::string> deferred_rp9_options;
-	std::vector<std::string> deferred_whdload_rom_paths;
+	std::vector<std::string> deferred_whdload_options;
 	auto push_s_option = [&safe_strdup, &deferred_rp9_options, is_rp9](const std::string& value) {
 		if (is_rp9) {
 			deferred_rp9_options.emplace_back(value);
@@ -4564,6 +4583,20 @@ static void core_entry(void)
 			push_s_option("ntsc=false");
 	}
 
+	if (!is_rp9 && (cached_line_mode == "none" || cached_line_mode == "auto")) {
+		std::vector<std::string> line_mode_options = { "gfx_linemode=none" };
+		if (cached_line_mode == "auto") {
+			line_mode_options.emplace_back("gfx_autoresolution=1");
+			line_mode_options.emplace_back("gfx_autoresolution_min_horizontal=hires");
+		}
+		for (const auto& option : line_mode_options) {
+			push_s_option(option);
+			// WHDLoad rebuilds preferences from a hardware preset, so reapply after autoload.
+			if (is_whdload)
+				deferred_whdload_options.emplace_back(option);
+		}
+	}
+
 	const bool automatic_crop = get_libretro_crop_mode() == libretro_crop_mode::auto_crop;
 	if (libretro_should_queue_auto_crop_options(automatic_crop, is_rp9)) {
 		// Amiberry target options: the config parser only accepts the prefixed form.
@@ -4628,7 +4661,7 @@ static void core_entry(void)
 			// WHDLoad can rebuild preferences from a per-game config or hardware
 			// preset, so reapply ROM directories after autoload as well.
 			if (is_whdload)
-				deferred_whdload_rom_paths.emplace_back(rom_path);
+				deferred_whdload_options.emplace_back(rom_path);
 		};
 
 		// Libretro reserves system_dir for BIOS/firmware. Keep it in the ROM
@@ -4725,7 +4758,7 @@ static void core_entry(void)
 		}
 	}
 	if (is_whdload) {
-		for (const auto& option : deferred_whdload_rom_paths) {
+		for (const auto& option : deferred_whdload_options) {
 			safe_strdup("-s");
 			safe_strdup(option.c_str());
 		}
